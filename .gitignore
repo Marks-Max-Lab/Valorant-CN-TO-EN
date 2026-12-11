@@ -1,0 +1,10 @@
+# Local machine runtime cache & logs (never commit)
+mitm_path.txt
+launcher_path.txt
+ca_dir.txt
+*.log
+*.log.err
+*.bak
+*.tmp
+__pycache__/
+*.pyc
