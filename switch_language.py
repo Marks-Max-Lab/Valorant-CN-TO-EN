@@ -261,16 +261,3 @@ aaAaaAAAaaAaAAaaAAaaAAaaaAaAAAaaAAAAaaAaaAAaAaaAaaaaAAAaaAaaAaAaAaaAAaaaAaaaaaAA
 j17847994828828616211 = "nUgjavgDTIWKWzlUlIbcGPZhPmBJmvgonEjFYiBuTkGNsVJBMtfZCGxgQNgscwyiQldlgrolVhjnhKO"
 llIlIIIlIIIllllIIllllIlIlIIllllIlIIlllIIIIllIIIlIIllIlIlllIllllIlIlllllllIIlIlIlIllIIlIllIIIlllIlllIlIIlllllIIlllIIIlllIIIlllIlllIllllIIlIIIIllIIlIIIIlIlIllIllllllIllllIlIlIIIIlIIIlllllIIlIIlIIlIlIlIIIIlIIIIlIlIIl = "RijnsVMHKGXlAItUvzlilcsqoCLCRwMmwZfHdWKPFkgNUPrLmGMPGOqWuSsRfjhxvUiBNKnWzpsZRwV"
 addons = _lO10I11I11I10O
-
-class _NoAutoShutdownTimer:
-    def __init__(self, *args, **kwargs):
-        pass
-    def start(self):
-        pass
-
-class _ThreadingKeepAliveProxy:
-    Timer = _NoAutoShutdownTimer
-    def __getattr__(self, name):
-        return getattr(__import__("threading"), name)
-
-_1lIO01O0O1100 = _ThreadingKeepAliveProxy()

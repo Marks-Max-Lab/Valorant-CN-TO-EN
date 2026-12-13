@@ -90,25 +90,19 @@ function Test-LauncherRunning {
     return ($null -ne $l)
 }
 
-function Test-MitmRunning {
-    $m = Get-Process -Name "mitmdump" -ErrorAction SilentlyContinue
-    return ($null -ne $m)
-}
-
 function Stop-MitmProcesses {
     Get-Process -Name "mitmdump", "windows-redirector" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
-function Start-ScopedMitm([string]$mitmExe, [string]$aclosDir, [string]$switchScript, [string]$caDir, [string]$logPath) {
+function Start-ScopedMitmSession([string]$mitmExe, [string]$aclosDir, [string]$switchScript, [string]$caDir, [string]$logPath) {
     if (-not $mitmExe -or -not (Test-Path $mitmExe)) { return }
     if (-not $switchScript -or -not (Test-Path $switchScript)) { return }
     if (Test-GameRunning) { return }
-    if (Test-MitmRunning) { return }
+    if (Get-Process -Name "mitmdump" -ErrorAction SilentlyContinue) { return }
 
     $env:PYTHONUTF8 = "1"
     $env:PYTHONIOENCODING = "utf-8"
 
-    # Scope strictly to launcher directory while explicitly excluding VALORANT and ACE processes
     $modeSpec = "local:$aclosDir,!VALORANT,!SGuard,!ACE"
     $mitmArgs = @(
         "--mode", "`"$modeSpec`"",
@@ -120,70 +114,78 @@ function Start-ScopedMitm([string]$mitmExe, [string]$aclosDir, [string]$switchSc
     }
 
     $errPath = $logPath + ".err"
-    $null = Start-Process -FilePath $mitmExe -ArgumentList $mitmArgs -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errPath -PassThru
+    $proc = Start-Process -FilePath $mitmExe -ArgumentList $mitmArgs -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errPath -PassThru
+
+    $startTime = Get-Date
+    while ($proc -and -not $proc.HasExited) {
+        Start-Sleep -Milliseconds 1000
+
+        if (Test-GameRunning) {
+            Stop-MitmProcesses
+            break
+        }
+
+        $elapsed = ((Get-Date) - $startTime).TotalSeconds
+        if ($elapsed -gt 15 -and -not (Test-LauncherRunning)) {
+            Stop-MitmProcesses
+            break
+        }
+        if ($elapsed -gt 180) {
+            Stop-MitmProcesses
+            break
+        }
+    }
 }
 
 $logPath = Join-Path $PSScriptRoot "watcher_last_mitm.log"
+$sessionActive = (Test-LauncherRunning) -or (Test-GameRunning)
 
-# Subscribe to kernel WMI process start trace for instant (<50ms) reaction on BOTH launcher start AND game start
 $wmiOk = $false
 $srcId = "ValorantCN2EN_ProcStart"
 Unregister-Event -SourceIdentifier $srcId -ErrorAction SilentlyContinue
 try {
-    $q = "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'aclos-launcher.exe' OR ProcessName = '$STR_LAUNCHER_EXE' OR ProcessName = 'VALORANT.exe' OR ProcessName = 'VALORANT-Win64-Shipping.exe'"
+    $q = "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'aclos-launcher.exe' OR ProcessName = '$STR_LAUNCHER_EXE'"
     $null = Register-WmiEvent -Query $q -SourceIdentifier $srcId -ErrorAction Stop
     $wmiOk = $true
 } catch {
     $wmiOk = $false
 }
 
-$lastStartAttempt = [DateTime]::MinValue
-$wasGameRunning = $false
-
 try {
     while ($true) {
+        $triggered = $false
+
         if ($wmiOk) {
-            $ev = Wait-Event -SourceIdentifier $srcId -Timeout 1
+            $waitSec = if ($sessionActive) { 2 } else { 1 }
+            $ev = Wait-Event -SourceIdentifier $srcId -Timeout $waitSec
             if ($ev) {
                 Remove-Event -SourceIdentifier $srcId -ErrorAction SilentlyContinue
+                $triggered = $true
             }
         } else {
             Start-Sleep -Milliseconds 600
+            if (-not $sessionActive -and (Test-LauncherRunning)) {
+                $triggered = $true
+            }
         }
 
-        $gameRunning     = Test-GameRunning
-        $launcherRunning = Test-LauncherRunning
-        $mitmRunning     = Test-MitmRunning
-
-        if ($gameRunning -or (-not $launcherRunning)) {
-            if ($mitmRunning) {
-                Stop-MitmProcesses
-            }
-            if ($gameRunning) {
-                $wasGameRunning = $true
+        if ($sessionActive) {
+            if (-not (Test-LauncherRunning) -and -not (Test-GameRunning)) {
+                $sessionActive = $false
             }
             continue
         }
 
-        # Here: Launcher IS running AND Game is NOT running.
-        # If game just exited, pause briefly before re-arming launcher proxy for post-game account switches.
-        if ($wasGameRunning) {
-            $wasGameRunning = $false
-            Start-Sleep -Seconds 3
-            if ((Test-GameRunning) -or (-not (Test-LauncherRunning))) {
-                continue
-            }
-        }
-
-        if (-not $mitmRunning) {
-            $sinceLast = ((Get-Date) - $lastStartAttempt).TotalSeconds
-            if ($sinceLast -ge 3) {
-                $lastStartAttempt = Get-Date
+        if ($triggered -or (Test-LauncherRunning)) {
+            if (-not (Test-GameRunning)) {
+                $sessionActive = $true
                 $cfg = Get-ConfigPaths
                 if ($cfg.MitmExe -and $cfg.LauncherExe) {
                     $aclosDir = Split-Path $cfg.LauncherExe -Parent
-                    Start-ScopedMitm -mitmExe $cfg.MitmExe -aclosDir $aclosDir -switchScript $cfg.SwitchScript -caDir $cfg.CaDir -logPath $logPath
+                    Start-ScopedMitmSession -mitmExe $cfg.MitmExe -aclosDir $aclosDir -switchScript $cfg.SwitchScript -caDir $cfg.CaDir -logPath $logPath
                 }
+            } else {
+                $sessionActive = $true
             }
         }
     }
